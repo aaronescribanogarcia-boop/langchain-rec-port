@@ -20,11 +20,15 @@ Run:
 from __future__ import annotations
 
 import os
+import sys
 from typing import Annotated, Literal, TypedDict
+
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -68,7 +72,7 @@ def lookup_brand_rule(topic: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def director_node(state: AgentState) -> Command[Route]:
+def director_node(state: AgentState) -> Command:
     """Classify the latest user message and decide which specialist runs next."""
     classifier = ChatAnthropic(model="claude-sonnet-4-6", temperature=0.0, max_tokens=20)
     last_human = next(
@@ -87,7 +91,8 @@ def director_node(state: AgentState) -> Command[Route]:
 
     if decision not in {"brand_reader", "social_designer", "end"}:
         decision = "end"
-    return Command(update={"route": decision}, goto=decision)
+    goto_target = END if decision == "end" else decision
+    return Command(update={"route": decision}, goto=goto_target)
 
 
 def brand_reader_node(state: AgentState) -> AgentState:
@@ -111,14 +116,14 @@ def brand_reader_node(state: AgentState) -> AgentState:
 
     # Resolve tool calls in a single step (real production has a loop here).
     if response.tool_calls:
-        tool_messages: list[AnyMessage] = [response]
+        tool_results: list[ToolMessage] = []
         for call in response.tool_calls:
             output = lookup_brand_rule.invoke(call["args"])
-            tool_messages.append(
-                AIMessage(content=f"[tool {call['name']} -> {output}]")
+            tool_results.append(
+                ToolMessage(content=str(output), tool_call_id=call["id"])
             )
-        followup = model.invoke([*state["messages"], *tool_messages])
-        return {"messages": [response, *tool_messages[1:], followup]}
+        followup = model.invoke([*state["messages"], response, *tool_results])
+        return {"messages": [response, *tool_results, followup]}
 
     return {"messages": [response]}
 
@@ -176,17 +181,6 @@ def build_graph() -> object:
     graph.add_edge("brand_reader", END)
     graph.add_edge("social_designer", "human_review")
     graph.add_edge("human_review", END)
-
-    # The "end" route from the director short-circuits.
-    graph.add_conditional_edges(
-        "director",
-        lambda state: state["route"],
-        {
-            "brand_reader": "brand_reader",
-            "social_designer": "social_designer",
-            "end": END,
-        },
-    )
 
     return graph.compile(checkpointer=MemorySaver())
 
