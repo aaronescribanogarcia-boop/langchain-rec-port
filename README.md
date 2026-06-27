@@ -1,5 +1,9 @@
 # LangChain / LangGraph port — REC multi-agent ecosystem
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-0.2.x-orange)](https://langchain-ai.github.io/langgraph/)
+
 > **Honest framing**: I run a 6+ subagent ecosystem in production for Rivas Esports Club, built directly on the **Anthropic SDK + Claude Code subagents + MCP servers**. This repo is a focused **port of two of those workflows to LangChain and LangGraph** as a framework-learning exercise. It is not the production system — the production system uses different primitives. The point is to demonstrate that I can pick up the LangChain/LangGraph API quickly and that the underlying concepts (chains, RAG, multi-agent orchestration, tool use, human-in-the-loop) are not new to me.
 
 ---
@@ -72,6 +76,53 @@ python src/multi_agent_director.py
 ```
 
 The first call to `rag_brand_assistant.py` will download a small sentence-transformer model (~80 MB) for local embeddings. No external vector DB needed — everything runs in-memory with FAISS.
+
+## Example output
+
+Illustrative runs against the bundled `data/rec_brand_sample.md` (Castilian Spanish, as in the production brand system).
+
+**`basic_chain.py`** — prompt → structured `Headline` (Pydantic):
+
+```
+Headline: ¿Listo para competir en el equipo junior de Valorant?
+Hook:     pregunta
+Why:      Abre con una pregunta directa que interpela a las familias y crea expectativa.
+```
+
+**`rag_brand_assistant.py`** — RAG retrieval over the brand bible:
+
+```
+Q: ¿Qué palabras están prohibidas al hablar de los jugadores?
+A: Según la guía de marca, se evita "chaval", "colega" y "pelear"; se usa
+   "juventud/jóvenes", "entrenador cercano" y "competir/superar".
+
+Q: ¿Cuáles son los gates humanos obligatorios antes de publicar?
+A: Aaron revisa y ajusta el contenido, y Javier publica como community manager;
+   ningún contenido se programa sin esa revisión humana previa.
+```
+
+**`multi_agent_director.py`** — LangGraph stream with a human-in-the-loop interrupt:
+
+```
+{'director': {'route': 'social_designer'}}
+{'social_designer': {'draft': 'Borrador de post: "Abrimos inscripciones..."'}}
+{'__interrupt__': (Interrupt(value='Esperando revisión humana (approve/edit)...'),)}
+Resuming after human review with 'approve'...
+{'human_review': {'status': 'approved'}}
+{'END': {...}}
+```
+
+> Outputs are representative; exact wording varies with the model. The structure
+> (routing, draft, interrupt, resume) is deterministic.
+
+## Tests
+
+Smoke tests verify the modules import and the LangGraph compiles **without an API key**:
+
+```bash
+pip install -r requirements.txt
+pytest -q
+```
 
 ## Tested with
 
